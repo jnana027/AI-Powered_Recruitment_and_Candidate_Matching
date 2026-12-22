@@ -6,6 +6,82 @@
 
 ---
 
+# Implemented Pipeline — Flow, Architecture and Notebook Run Order
+
+This section describes the pipeline **as implemented** in this workspace (catalog `rag_project`, schemas `bronze_layer`, `silver_layer`, `gold_layer`).
+
+## Implemented Architecture and Flow
+
+```text
+        UC VOLUMES (raw source documents)
+        /Volumes/rag_project/recruitment/incremental_files/
+            resumes/ (PDF, DOCX)   job_descriptions/ (PDF, DOCX)
+                        |
+                        v   [1] rag_bronze_document_ingestion_2
+        +-----------------------------------------------+
+        | BRONZE LAYER  (rag_project.bronze_layer)      |
+        | Auto Loader ingestion + document parsing      |
+        | bronze_candidate_documents                    |
+        | bronze_job_documents                          |
+        | bronze_document_metadata                      |
+        +-----------------------------------------------+
+                        |
+                        v   [2] silver_transformations_3
+        +-----------------------------------------------+
+        | SILVER LAYER  (rag_project.silver_layer)      |
+        | Text cleaning (AI translate + fix grammar)    |
+        | LLM information extraction (ai_query)         |
+        | silver_clean_documents, silver_resume_data,   |
+        | silver_company_jd, silver_candidate_profiles, |
+        | silver_candidate_skills / _experience /       |
+        | _projects / _certifications,                  |
+        | silver_job_profiles, silver_job_required_skills|
+        +-----------------------------------------------+
+                        |
+                        v   [3] gold_layer-RAG_Pieline
+        +-----------------------------------------------+
+        | GOLD LAYER  (rag_project.gold)                |
+        | Chunk -> Embed -> Index -> RAG                |
+        | gold.document_chunks (chunks + embeddings,    |
+        |   change data feed enabled)                   |
+        | gold.document_chunk_index (Vector Search,     |
+        |   Delta Sync, 1024-dim qwen3 embeddings)      |
+        | gold.rag_answers (Q&A log with citations)     |
+        +-----------------------------------------------+
+                        |
+                        v
+        RAG QUERY FLOW: embed question -> similarity
+        search top-k chunks -> LLM answers with [n]
+        source citations -> answers saved to gold.rag_answers
+```
+
+## Notebook Run Order
+
+Run the notebooks strictly in this order — each layer consumes the previous layer's tables.
+
+| Run order | Notebook | What it does | Reads | Writes |
+|---|---|---|---|---|
+| 1 | `rag_bronze_document_ingestion_2` | Ingests resume and JD files from UC Volumes with Auto Loader, parses PDF/DOCX text, records metadata and parse status, retries failures and validates counts. | UC Volume files (`resumes/`, `job_descriptions/`) | `bronze_layer.bronze_candidate_documents`, `bronze_job_documents`, `bronze_document_metadata` |
+| 2 | `silver_transformations_3` | Cleans extracted text, runs LLM extraction of structured resume and JD fields, builds candidate/job profile tables, detects duplicates and runs validation checks. | Bronze tables | `silver_layer.silver_clean_documents`, `silver_resume_data`, `silver_company_jd`, `silver_candidate_profiles`, `silver_candidate_skills`, `silver_candidate_experience`, `silver_candidate_projects`, `silver_candidate_certifications`, `silver_job_profiles`, `silver_job_required_skills` |
+| 3 | `gold_layer-RAG_Pieline` | Chunks the resume text, embeds new/changed chunks, builds and syncs the Vector Search index, then answers questions with a RAG flow (retrieve + LLM with source citations). | `silver_layer.silver_candidate_profiles` | `gold.document_chunks`, `gold.document_chunk_index`, `gold.rag_answers` |
+
+### Within each notebook, run cells top to bottom
+
+- **Bronze:** configuration -> table DDL -> parsers -> ingestion (Auto Loader, availableNow) -> failed-document retry -> validation summary.
+- **Silver:** cleaning -> resume extraction -> JD extraction -> batch silver tables -> validation summary. Re-run after every Bronze refresh so the silver tables pick up new documents.
+- **Gold:** configuration (widgets) -> chunk the documents -> create + embed `document_chunks` -> build/sync the Vector Search index -> retrieve + generate -> optional batch Q&A. Re-run the embedding cell after new/changed documents; only new or changed chunks are embedded.
+
+### Configuration and operational notes
+
+- The gold notebook is widget-driven: `catalog_name` (`rag_project`), `schema_name` (`gold`), `source_table` (`silver_candidate_profiles`), `id_column` (`candidate_id`), `text_column` (`clean_text`), `vs_endpoint` (`test`). If widgets are changed, re-run the configuration cell so the session picks up new values.
+- Embedding model: `databricks-qwen3-embedding-0-6b` (1024 dimensions). LLM: `databricks-meta-llama-3-3-70b-instruct`.
+- The Vector Search index is a Delta Sync index (TRIGGERED) on `gold.document_chunks`; after embedding, sync the index before querying. A freshly created endpoint can take up to ~30 minutes to provision before the index becomes ready.
+- `silver_ai_extraction.py` (Lakeflow Spark Declarative Pipeline) is an alternative implementation of the same silver extraction tables as the silver notebook cells — run **either** the notebook batch cells **or** the pipeline, never both against the same tables.
+- Superseded experiments kept for reference only: `Rag_notebook_1` (early prototype) and `document_chunks_table` (old chunking approach, replaced by the gold notebook).
+- If Bronze tables are ever reset, clear the Auto Loader checkpoint directories (`.../_checkpoints/bronze_layer/`) before re-ingesting, otherwise files are skipped as already processed.
+
+---
+
 # 1. Project Overview
 
 The AI-Powered Recruitment and Candidate Matching Platform is designed to connect job seekers with employers using Artificial Intelligence, semantic search, Retrieval-Augmented Generation (RAG), and Large Language Models (LLMs).
