@@ -1,0 +1,16 @@
+# Declarative Automation Bundle (DAB) for the AI-Powered Recruitment
+# and Candidate Matching project: bronze ingestion -> silver AI
+# transformations -> gold RAG pipeline, triggered every 24 hours.
+bundle:
+  name: ai_powered_recruitment_candidate_matching
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    default: true
+    mode: development
+
+  prod:
+    mode: production

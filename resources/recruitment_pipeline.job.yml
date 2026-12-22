@@ -1,0 +1,52 @@
+resources:
+  jobs:
+    ai_powered_recruitment_candidate_matching:
+      # Bound to the existing job so deploys update it instead of creating a duplicate
+      id: "82968767956620"
+      name: AI-Powered_Recruitment_and_Candidate_Matching
+
+      tasks:
+        # 1. Bronze: Auto Loader ingestion of new resumes / job descriptions
+        - task_key: bronze_ingestion
+          notebook_task:
+            notebook_path: ../rag_bronze_document_ingestion_2.ipynb
+            source: WORKSPACE
+            base_parameters:
+              retry_failed: "true"
+
+        # 2. Silver: parsing, skill taxonomy, AI cleaning + ai_query extraction
+        - task_key: silver_transformations
+          depends_on:
+            - task_key: bronze_ingestion
+          notebook_task:
+            notebook_path: ../silver_transformations_3.ipynb
+            source: WORKSPACE
+            base_parameters:
+              process_mode: new_and_failed
+
+        # 3. Gold: chunk -> embed -> Vector Search index sync -> RAG answers
+        - task_key: gold_rag_pipeline
+          depends_on:
+            - task_key: silver_transformations
+          notebook_task:
+            notebook_path: ../gold_layer-RAG_Pieline.ipynb
+            source: WORKSPACE
+            base_parameters:
+              catalog_name: rag_project
+              schema_name: gold
+              source_table: silver_candidate_profiles
+              id_column: candidate_id
+              text_column: clean_text
+              vs_endpoint: test
+
+      # Run once every 24 hours
+      trigger:
+        periodic:
+          interval: 24
+          unit: HOURS
+        pause_status: UNPAUSED
+
+      # Email the owner if any task fails
+      email_notifications:
+        on_failure:
+          - jnanaranjana027@gmail.com
