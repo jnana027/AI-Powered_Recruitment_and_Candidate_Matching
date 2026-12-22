@@ -39,12 +39,24 @@ resources:
               text_column: clean_text
               vs_endpoint: test
 
-      # Run once every 24 hours
+        # 4. Matching: retrieve candidate evidence per JD, LLM scoring, save matches
+        - task_key: candidate_matching
+          depends_on:
+            - task_key: gold_rag_pipeline
+          notebook_task:
+            notebook_path: ../candidate_matching.ipynb
+            source: WORKSPACE
+            base_parameters:
+              catalog_name: rag_project
+              schema_name: gold
+              top_k: "5"
+
+      # Run once every 24 hours (dev deployments are paused by the
+      # development-mode preset; production deployments run on schedule)
       trigger:
         periodic:
           interval: 24
           unit: HOURS
-        pause_status: UNPAUSED
 
       # Email the owner if any task fails
       email_notifications:
